@@ -1,0 +1,57 @@
+import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+import type {RecordBatch} from '../../src/domain/types';
+const demo=JSON.parse(readFileSync(new URL('../../fixtures/demo.json',import.meta.url),'utf8')) as RecordBatch;
+
+test('chat calendar only offers recorded dates and restores all dates',async({page})=>{
+  await page.goto('/');
+  await expect(page.locator('.message')).toHaveCount(2);
+  await page.getByRole('button',{name:'选择日期',exact:true}).click();
+  const day=await page.evaluate(value=>{const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;},demo.records.find(r=>r.kind==='image')!.occurred_at);
+  await expect(page.locator('.calendar-grid button:enabled')).toHaveCount(2);
+  await expect(page.locator('.calendar-grid button:disabled').first()).toBeDisabled();
+  await page.screenshot({path:'artifacts/ui/chat-calendar.png'});
+  await page.getByRole('button',{name:new RegExp(`^${day}，`)}).click();
+  await expect(page.locator('.message')).toHaveCount(1);
+  await expect(page.locator('.message-day')).toHaveCount(1);
+  await page.getByRole('button',{name:'清除日期筛选'}).click();
+  await expect(page.locator('.message')).toHaveCount(2);
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('.conversation-row').click();
+  await expect(page.locator('.message')).toHaveCount(2);
+  await page.getByRole('button',{name:'选择日期',exact:true}).click();
+  await expect(page.locator('.calendar-grid')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:'artifacts/ui/chat-calendar-narrow.png'});
+});
+
+test('album groups months, keeps unknown dates and navigates across page boundaries',async({page})=>{
+  const picture=demo.records.find(r=>r.kind==='image')!;
+  const extra=Array.from({length:64},(_,i)=>({...picture,source_id:`synthetic-album-${i}`,title:`人工相册 ${i}`,occurred_at:i===63 ? '1970-01-01T00:00:00Z' : i===62 ? '2026-08-01T12:00:00Z' : `2026-09-10T12:${String(i%60).padStart(2,'0')}:00Z`,details:{...picture.details,asset_key:`synthetic-asset-${i}`,timestamp_known:i!==63}}));
+  await page.route('**/fixtures/demo.json*',route=>route.fulfill({contentType:'application/javascript',body:`export default ${JSON.stringify({...demo,records:[...demo.records,...extra]})}`}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'资料',exact:true}).click();
+  await page.getByRole('button',{name:'图片相册',exact:true}).click();
+  await expect(page.locator('.album-item')).toHaveCount(60);
+  await page.locator('.album-item').last().evaluate(el=>(el as HTMLButtonElement).click());
+  await expect(page.locator('.image-navigation')).toContainText('60 / 65');
+  await page.getByRole('button',{name:'下一张图片'}).click();
+  await expect(page.locator('.image-navigation')).toContainText('61 / 65');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.image-navigation')).toContainText('60 / 65');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.album-item')).toHaveCount(60);
+  await page.screenshot({path:'artifacts/ui/month-album.png'});
+  await page.getByRole('button',{name:'选择月份',exact:true}).click();
+  await page.locator('.month-options button').filter({hasText:'8 月'}).click();
+  await expect(page.locator('.album-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'选择月份',exact:true}).click();
+  await page.getByRole('button',{name:/时间未识别 · 1 条/}).click();
+  await expect(page.locator('.album-item')).toHaveCount(1);
+  await expect(page.locator('.album-month h2')).toContainText('时间未识别');
+  await page.getByRole('button',{name:'清除日期筛选'}).click();
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.locator('.album-item')).toHaveCount(60);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:'artifacts/ui/month-album-narrow.png'});
+});

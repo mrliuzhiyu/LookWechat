@@ -1,0 +1,44 @@
+# 调试文件
+debug_*.json
+
+# 测试产物
+test_*.png
+test_*.jpg
+*.dat
+
+# 本地认证、配置及微信数据
+.auth.json
+config.toml
+.env
+.env.*
+!.env.example
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.sqlite-*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+
+# LookWechat
+node_modules/
+public/pdfjs/
+target/
+src-tauri/binaries/
+src-tauri/gen/
+collector/.build/
+collector/*.egg-info/
+.pytest_cache/
+artifacts/
+playwright-report/
+test-results/
+.lookwechat/
+
+# 完整旧项目备份仅保留在本机，不纳入独立运行时的首次提交
+legacy/

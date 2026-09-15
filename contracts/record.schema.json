@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LookWechat RecordBatch v1", "type": "object",
+  "required": ["schema_version", "source", "account_id", "stream_id", "records"],
+  "properties": {
+    "schema_version": {"const": 1}, "source": {"enum": ["wechat", "demo"]},
+    "account_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "stream_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "cursor": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991},
+    "records": {"type": "array", "maxItems": 10000, "items": {
+      "type": "object", "required": ["source_id", "conversation_id", "conversation_name", "kind", "title", "text", "occurred_at"],
+      "properties": {
+        "source_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "conversation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "conversation_name": {"type": "string", "maxLength": 256},
+        "kind": {"enum": ["text", "link", "image", "file", "video", "audio", "other"]},
+        "title": {"type": "string", "maxLength": 512}, "text": {"type": "string", "maxLength": 100000},
+        "url": {"type": ["string", "null"], "maxLength": 4096},
+        "occurred_at": {"type": "string", "format": "date-time"},
+        "saved": {"type": "boolean", "default": false},
+        "details": {"type": ["object", "null"], "description": "Optional v1 extension. Raw integers are decimal strings; binary values use base64 objects.", "properties": {
+          "origin": {"enum": ["chat", "favorite", "moments"]},
+          "source_saved": {"type": "boolean"}, "sender": {"type": "string"},
+          "timestamp_known": {"type": "boolean"}, "raw": {"type": "object"},
+          "attachment_status": {"type": "string"}, "asset_key": {"type": "string"},
+          "attachments": {"type": "array", "maxItems": 24, "items": {"type": "object", "required": ["locator", "name", "size", "variant"], "properties": {
+            "locator": {"type": "string"}, "name": {"type": "string"}, "size": {"type": "integer", "minimum": 0}, "variant": {"enum": ["original", "thumbnail"]}
+          }}}
+        }}
+      }
+    }}
+  }
+}

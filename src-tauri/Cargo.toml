@@ -1,0 +1,26 @@
+[package]
+name = "lookwechat-desktop"
+version.workspace = true
+edition.workspace = true
+description = "LookWechat standalone desktop host"
+
+[lib]
+name = "lookwechat_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+lookwechat-core = { path = "../crates/lookwechat-core" }
+lookwechat-agent = { path = "../crates/lookwechat-agent" }
+tokio-util = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["process", "time", "io-util", "macros"] }
+tempfile = "3"
+base64 = "0.22"
+sha2 = "0.10"

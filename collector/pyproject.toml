@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lookwechat-collector"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Host-independent, local-only WeChat record collector"
+dependencies = ["zstandard>=0.21,<1", "defusedxml>=0.7,<1", "cryptography>=46,<47", "Pillow>=12,<13", "pillow-heif>=1.7,<2", "av>=16,<17", "silk-python==0.2.8"]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6,<7"]
+validation = ["apsw>=3.53,<4"]
+
+[project.scripts]
+lookwechat-collector = "lookwechat_collector.protocol:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lookwechat_collector*"]

@@ -1,0 +1,26 @@
+[package]
+name = "lookwechat-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lookwechat-core = { path = "../lookwechat-core" }
+rig = { package = "rig-core", version = "=0.42.0" }
+rig-agent = { version = "=0.42.0", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+tokio-util = "0.7"
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
+tracing = "0.1"
+keyring = { version = "3.6.3", features = ["windows-native", "apple-native", "linux-native"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["process"] }

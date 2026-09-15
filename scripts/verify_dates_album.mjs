@@ -1,0 +1,45 @@
+// Native acceptance reports only timings/counts, never message content or identities.
+import {chromium} from '@playwright/test';
+import fs from 'node:fs/promises';
+const browser=await chromium.connectOverCDP('http://127.0.0.1:9229');
+try{
+  const page=browser.contexts().flatMap(c=>c.pages())[0];
+  if(!page)throw new Error('Native app required');
+  await page.waitForURL('http://127.0.0.1:1421/',{timeout:90000});
+  if(!await page.evaluate(()=>!!window.__TAURI_INTERNALS__))throw new Error('Native app required');
+  let errors=0;page.on('pageerror',()=>errors++);page.on('console',m=>{if(m.type()==='error')errors++;});
+  const start=performance.now();await page.reload();
+  await page.waitForFunction(()=>document.querySelectorAll('.message').length>0,null,{timeout:90000});
+  const startupMs=Math.round(performance.now()-start);
+  const calendarStart=performance.now();await page.getByRole('button',{name:'选择日期',exact:true}).click();
+  await page.locator('.calendar-grid button:enabled').first().waitFor({timeout:30000});
+  const calendarMs=Math.round(performance.now()-calendarStart);
+  const calendarDays=await page.locator('.calendar-grid button:enabled').count();
+  const day=page.locator('.calendar-grid button:enabled').first();
+  const expected=Number((await day.getAttribute('aria-label')).match(/，(\d+) 条/)[1]);
+  await day.click();
+  await page.waitForFunction(()=>document.querySelectorAll('.message').length>0 && !document.querySelector('.library[aria-busy=true]'),null,{timeout:30000});
+  if(await page.locator('.message').count()!==Math.min(60,expected) || await page.locator('.message-day').count()!==1)throw new Error('Date filter/count mismatch');
+  await page.getByRole('button',{name:'清除日期筛选'}).click();
+  await page.getByRole('button',{name:'资料',exact:true}).click();
+  const albumStart=performance.now();await page.getByRole('button',{name:'图片相册',exact:true}).click();
+  await page.locator('.album-item').first().waitFor({timeout:30000});
+  const albumMs=Math.round(performance.now()-albumStart),visiblePictures=await page.locator('.album-item').count();
+  await page.getByRole('button',{name:'选择月份',exact:true}).click();
+  await page.locator('.month-options button').first().waitFor({timeout:30000});
+  const months=await page.locator('.month-options button').count();
+  await page.locator('.month-options button').first().click();
+  await page.waitForFunction(()=>document.querySelectorAll('.album-item').length>1 && !document.querySelector('.library[aria-busy=true]'),null,{timeout:30000});
+  await page.locator('.album-item').first().click();
+  await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth>0,null,{timeout:30000});
+  await page.getByRole('button',{name:'下一张图片'}).click();
+  await page.waitForFunction(()=>document.querySelector('.image-navigation')?.textContent.startsWith('2 /'),null,{timeout:30000});
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(()=>document.querySelector('.image-navigation')?.textContent.startsWith('1 /'));
+  await page.keyboard.press('Escape');
+  if(!await page.locator('.album').isVisible())throw new Error('Album position lost');
+  await page.getByRole('button',{name:'清除日期筛选'}).click();
+  await page.getByRole('button',{name:'聊天',exact:true}).click();
+  const report={native:true,startupMs,calendarMs,calendarDays,dateCountMatches:true,albumMs,visiblePictures,months,arrows:true,errors};
+  await fs.writeFile('artifacts/ui/native-dates-album.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));if(errors)throw new Error('UI errors');
+}finally{await browser.close();}
