@@ -1,5 +1,5 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
-import type { ModelSettings, SettingsInput, AiSession, AiTurn, AiRequest, AiResult, AiEvent } from '../domain/ai';
+import {emptyAiDraft, type AiDraft, type ModelSettings, type SettingsInput, type AiSession, type AiTurn, type AiRequest, type AiResult, type AiEvent} from '../domain/ai';
 import demo from '../../fixtures/demo.json';
 import { exportContents } from '../domain/export';
 import type { Asset, Conversation, ContentRecord, DateBucket, ImportResult, Page, Probe, Query, RecordBatch, Stats, SyncStatus } from '../domain/types';
@@ -10,7 +10,12 @@ export interface Backend {
   aiSettings():Promise<ModelSettings>;
   aiSaveSettings(input:SettingsInput):Promise<ModelSettings>;
   aiTestConnection():Promise<string>;
-  aiSessions():Promise<AiSession[]>;
+  aiSessions(trash?:boolean):Promise<AiSession[]>;
+  aiWorkspace():Promise<string>;
+  aiDraft(accountKey:string,sessionId:string):Promise<AiDraft>;
+  aiSaveDraft(accountKey:string,sessionId:string,draft:AiDraft):Promise<void>;
+  aiRenameSession(sessionId:string,title:string):Promise<void>;
+  aiTrashSession(sessionId:string,restore:boolean):Promise<void>;
   aiTurns(sessionId:string):Promise<AiTurn[]>;
   aiRun(request:AiRequest,onEvent:(event:AiEvent)=>void):Promise<AiResult>;
   aiCancel(runId:string):Promise<void>;
@@ -71,6 +76,11 @@ const preview: Backend = {
   async aiSaveSettings(){throw new Error('请在 LookWechat 桌面应用中配置模型；网页预览不保存密钥');},
   async aiTestConnection(){throw new Error('请在桌面应用中测试模型连接');},
   async aiSessions(){return [];},
+  async aiWorkspace(){return '';},
+  async aiDraft(){return emptyAiDraft();},
+  async aiSaveDraft(){},
+  async aiRenameSession(){throw new Error('请在桌面应用中管理对话');},
+  async aiTrashSession(){throw new Error('请在桌面应用中管理对话');},
   async aiTurns(){return [];},
   async aiRun(){throw new Error('网页预览不读取微信或调用模型，请打开桌面应用');},
   async aiCancel(){},
@@ -152,7 +162,12 @@ export const backend: Backend = desktop ? {
   aiSettings:()=>invoke('ai_settings'),
   aiSaveSettings:input=>invoke('ai_save_settings',{input}),
   aiTestConnection:()=>invoke('ai_test_connection'),
-  aiSessions:()=>invoke('ai_sessions'),
+  aiSessions:trash=>invoke('ai_sessions',{trash:!!trash}),
+  aiWorkspace:()=>invoke('ai_workspace'),
+  aiDraft:(accountKey,sessionId)=>invoke('ai_draft',{accountKey,sessionId}),
+  aiSaveDraft:(accountKey,sessionId,draft)=>invoke('ai_save_draft',{accountKey,sessionId,draft}),
+  aiRenameSession:(sessionId,title)=>invoke('ai_rename_session',{sessionId,title}),
+  aiTrashSession:(sessionId,restore)=>invoke('ai_trash_session',{sessionId,restore}),
   aiTurns:sessionId=>invoke('ai_turns',{sessionId}),
   aiRun:(request,onEvent)=>{const events=new Channel<AiEvent>();events.onmessage=onEvent;return invoke('ai_run',{...request,events});},
   aiCancel:runId=>invoke('ai_cancel',{runId}),

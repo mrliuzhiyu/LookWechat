@@ -13,12 +13,14 @@ export function ModelSettings({onClose}:{onClose:()=>void}) {
   useEffect(()=>{alive.current=true;dialog.current?.showModal();void backend.aiSettings().then(v=>{if(alive.current)setConfig(v);}).catch(e=>{if(alive.current)setMessage(errorMessage(e));});return()=>{alive.current=false;};},[]);
   async function save(test=false){
     if(!config || busy)return;setBusy(true);setMessage('');
+    let didSave=false;
     try{
       const {has_api_key:_,...fields}=config;
       const saved=await backend.aiSaveSettings({...fields,api_key:clearKey?'':key||null});
+      didSave=true;
       if(alive.current){setConfig(saved);setKey('');setClearKey(false);setMessage(test?'正在验证流式输出和工具调用…':'模型设置已保存');}
       if(test){const result=await backend.aiTestConnection();if(alive.current)setMessage(result);}
-    }catch(e){if(alive.current)setMessage(errorMessage(e));}
+    }catch(e){if(alive.current)setMessage(`${didSave?'设置已保存，但连接测试未通过：':'设置未保存：'}${errorMessage(e)}`);}
     finally{if(alive.current)setBusy(false);}
   }
   return <dialog className="model-settings" aria-label="模型设置" ref={dialog} onCancel={event=>{if(busy)event.preventDefault();else onClose();}}>

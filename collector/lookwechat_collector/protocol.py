@@ -64,6 +64,9 @@ def dispatch(request: dict):
     if method == 'read_asset':
         from .live_assets import read_asset
         return read_asset(request)
+    if method == 'read_document_text':
+        from .document_text import read_document_text
+        return read_document_text(request)
     if method == 'read_sticker':
         from .stickers import read_sticker
         return read_sticker(request)

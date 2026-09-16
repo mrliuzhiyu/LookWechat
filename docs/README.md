@@ -8,6 +8,12 @@ verified: 2026-09-13
 
 | 文档 | 状态 | 用途 |
 |---|---|---|
+| [STABILITY_20260916.md](STABILITY_20260916.md) | active | 完整回归结果、当前可用范围及真实桌面验收缺口 |
+| [AI_ATTACHMENT_SEARCH_20260916.md](AI_ATTACHMENT_SEARCH_20260916.md) | active | 跨附件正文搜索、页码与原件续读、对话内结果及读取边界 |
+| [AI_DAILY_REVIEW_20260916.md](AI_DAILY_REVIEW_20260916.md) | active | 每日回顾、身份判断、快照覆盖及人工评测 |
+| [AI_DOCUMENT_TEXT_20260915.md](AI_DOCUMENT_TEXT_20260915.md) | active | PDF/TXT/Markdown 正文读取与消息全文索引 |
+| [AI_INTERACTION_IMPLEMENTED_20260915.md](AI_INTERACTION_IMPLEMENTED_20260915.md) | active | AI 输入、范围、历史、草稿与交互验收 |
+| [AI_WORKSPACE_20260915.md](AI_WORKSPACE_20260915.md) | active | 独立 AI 聊天工作区与内嵌来源阅读 |
 | [AI_INTEGRATION_20260914.md](AI_INTEGRATION_20260914.md) | active | Rig 接入、模型设置、只读聊天工具、任务与数据边界及验证 |
 | [CONTINUOUS_FEED_20260914.md](CONTINUOUS_FEED_20260914.md) | active | 资料、收藏和相册自动续读、动态更新与回归边界 |
 | [DESKTOP_RECOVERY_20260913.md](DESKTOP_RECOVERY_20260913.md) | active | 目录迁移后的 Tauri 缓存和 Windows 工具路径修复 |

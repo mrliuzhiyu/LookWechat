@@ -2,18 +2,25 @@ use super::*;
 use lookwechat_agent::{
     runtime::{self, AgentEvent, RunContext, RunResult},
     settings::{SettingsInput, SettingsView},
-    storage::{AgentStore, Session, Turn},
+    storage::{AgentStore, Draft, Session, Turn},
+    scope::QueryScope,
 };
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tokio_util::sync::CancellationToken;
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiSelection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub record_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<String>,
 }
 
@@ -103,14 +110,14 @@ pub async fn ai_test_connection(app: tauri::AppHandle) -> Result<String, String>
     runtime::test_connection(&settings, &settings.api_key()?).await
 }
 #[tauri::command]
-pub async fn ai_sessions(app: tauri::AppHandle) -> Result<Vec<Session>, String> {
+pub async fn ai_sessions(app: tauri::AppHandle, trash: Option<bool>) -> Result<Vec<Session>, String> {
     let account = active_account(&app).await?;
     let state = app.state::<AiRuntime>();
     let result = state
         .db
         .lock()
         .map_err(|_| "任务库不可用")?
-        .sessions(&account);
+        .session_list(&account, trash.unwrap_or(false));
     result
 }
 #[tauri::command]
@@ -122,6 +129,43 @@ pub async fn ai_turns(app: tauri::AppHandle, session_id: String) -> Result<Vec<T
         .lock()
         .map_err(|_| "任务库不可用")?
         .turns(&session_id, &account);
+    result
+}
+#[tauri::command]
+pub async fn ai_workspace(app: tauri::AppHandle) -> Result<String, String> { active_account(&app).await }
+async fn check_draft_account(app: &tauri::AppHandle, account_key: &str) -> Result<(), String> {
+    if active_account(app).await? != account_key { return Err("微信账号已变化，请重新打开 AI 助手".into()); }
+    Ok(())
+}
+#[tauri::command]
+pub async fn ai_draft(app: tauri::AppHandle, account_key: String, session_id: String) -> Result<Draft, String> {
+    check_draft_account(&app, &account_key).await?;
+    let state = app.state::<AiRuntime>();
+    let result = state.db.lock().map_err(|_| "草稿库不可用")?.draft(&account_key, &session_id);
+    result
+}
+#[tauri::command]
+pub async fn ai_save_draft(app: tauri::AppHandle, account_key: String, session_id: String, draft: Draft) -> Result<(), String> {
+    check_draft_account(&app, &account_key).await?;
+    if let Some(value) = &draft.selection { serde_json::from_value::<AiSelection>(value.clone()).map_err(|_| "草稿关联格式无效")?; }
+    let state = app.state::<AiRuntime>();
+    let result = state.db.lock().map_err(|_| "草稿库不可用")?.save_draft(&account_key, &session_id, draft);
+    result
+}
+#[tauri::command]
+pub async fn ai_rename_session(app: tauri::AppHandle, session_id: String, title: String) -> Result<(), String> {
+    let state = app.state::<AiRuntime>();
+    let _guard = state.begin("history".into())?;
+    let account = active_account(&app).await?;
+    let result = state.db.lock().map_err(|_| "任务库不可用")?.rename_session(&session_id, &account, &title);
+    result
+}
+#[tauri::command]
+pub async fn ai_trash_session(app: tauri::AppHandle, session_id: String, restore: bool) -> Result<(), String> {
+    let state = app.state::<AiRuntime>();
+    let _guard = state.begin("history".into())?;
+    let account = active_account(&app).await?;
+    let result = state.db.lock().map_err(|_| "任务库不可用")?.trash_session(&session_id, &account, restore);
     result
 }
 #[tauri::command]
@@ -140,6 +184,8 @@ pub async fn ai_run(
     session_id: Option<String>,
     prompt: String,
     selection: Option<AiSelection>,
+    scope: Option<QueryScope>,
+    account_key: Option<String>,
     events: Channel<AgentEvent>,
 ) -> Result<RunResult, String> {
     if run_id.is_empty()
@@ -155,11 +201,22 @@ pub async fn ai_run(
     let state = app.state::<AiRuntime>();
     let guard = state.begin(run_id.clone())?;
     let account = tokio::select! {_ = guard.token.cancelled()=>return Err("任务已停止".into()),r=active_account(&app)=>r?};
+    if account_key.as_ref().is_some_and(|key| key != &account) { return Err("微信账号已变化，请重新打开 AI 助手".into()); }
+    let mut initial = RunResult::running();
+    initial.scope = scope.unwrap_or_default();
+    initial.scope.validate()?;
+    initial.selection = selection.as_ref().map(serde_json::to_value).transpose().map_err(|_| "关联记录不可用")?;
     let mut model_prompt = prompt.clone();
+    if initial.scope.active() {
+        model_prompt.push_str(&format!("\n宿主强制查询范围：{}。调用 search 或 review_day 在此范围内读取；其他范围的消息不可读取。", serde_json::to_string(&initial.scope).map_err(|_| "范围无效")?));
+    }
     if let Some(selection) = selection {
         let locator = if let Some(id) = selection.record_id {
             let row = ai_record(app.clone(), id).await?;
-            json!({"record_id":row.id,"action":"context"})
+            if row.account_id != account { return Err("微信账号已变化，请重新查询".into()); }
+            if !initial.scope.contains(&row) { return Err("关联原文不在所选范围内，请调整范围或移除关联".into()); }
+            if selection.document == Some(true) && row.record.kind != "file" { return Err("关联记录不是文件".into()); }
+            json!({"record_id":row.id,"action":if selection.document==Some(true){"read_document"}else{"context"}})
         } else {
             let session = session_id.as_deref().ok_or("请先选择原对话")?;
             let turns = state.db.lock().map_err(|_| "任务库不可用")?.turns(session, &account)?;
@@ -188,7 +245,7 @@ pub async fn ai_run(
             for turn in turns
                 .into_iter()
                 .rev()
-                .filter(|t| t.result.state == "completed")
+                .filter(|t| t.result.state == "completed" && (!initial.scope.active() || t.result.scope == initial.scope))
                 .take(12)
             {
                 let size = turn.prompt.len() + turn.result.text.len();
@@ -205,7 +262,7 @@ pub async fn ai_run(
                 ));
             }
         }
-        let session = db.begin(&run_id, session_id.as_deref(), &account, &prompt)?;
+        let session = db.begin_with_result(&run_id, session_id.as_deref(), &account, &prompt, &initial)?;
         (settings, key, session, history)
     };
     let _ = events.send(AgentEvent::Started {
@@ -225,6 +282,13 @@ pub async fn ai_run(
         })
     });
     let context = RunContext {
+        documents: Some(Arc::new(|row, page, offset, text, document_hash| Box::pin(async move {
+            // Paths come only from the scoped stored record, never model arguments.
+            let locators: Vec<Value> = row.record.details["attachments"].as_array().into_iter().flatten()
+                .filter_map(|a| a.get("locator").cloned()).take(24).collect();
+            collector(json!({"method":"read_document_text","account_id":row.account_id,"locators":locators,
+                "page":page,"offset":offset,"text":text,"document_hash":document_hash})).await
+        }))),
         path: app
             .path()
             .app_data_dir()
@@ -236,7 +300,7 @@ pub async fn ai_run(
             let _ = events.send(event);
         }),
         cancel: guard.token.clone(),
-        result: Arc::new(Mutex::new(RunResult::running())),
+        result: Arc::new(Mutex::new(initial)),
     };
     let result = runtime::run(settings, key, model_prompt, history, context).await;
     state

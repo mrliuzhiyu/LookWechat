@@ -30,6 +30,88 @@ fn batch(account: &str, body: &str) -> RecordBatch {
     }
 }
 
+#[tokio::test]
+async fn document_tool_binds_source_scope_and_continuation_before_host_read() {
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("authored.db");let mut store=Store::open(&path).unwrap();
+    let mut file=batch("first","人工文件消息");file.records[0].kind="file".into();
+    let mut other=file.clone();other.account_id="second".into();store.ingest(&[file,other]).unwrap();
+    let rows=store.query(&Query{limit:20,..Default::default()}).unwrap().records;
+    let id=rows.iter().find(|r|r.account_id=="first").unwrap().id.clone();let other_id=rows.iter().find(|r|r.account_id=="second").unwrap().id.clone();
+    let calls=Arc::new(AtomicUsize::new(0));let capture=calls.clone();
+    let ctx=RunContext{path,account:"first".into(),gate:Arc::new(||Box::pin(async{Ok(())})),events:Arc::new(|_|{}),cancel:CancellationToken::new(),result:Arc::new(Mutex::new(RunResult::running())),
+        documents:Some(Arc::new(move |row,page,offset,text,_|{capture.fetch_add(1,Ordering::SeqCst);Box::pin(async move {
+            assert_eq!(row.account_id,"first");assert_eq!(page,1);assert_eq!(offset,0);assert_eq!(text,"人工");
+            Ok(json!({"pages":[{"page":1,"start":0,"end":4,"text":"人工正文"}],"sha256":"authored-fingerprint","has_more":true,"next_page":2,"next_offset":0,"scanned_pages":[1],"total_pages":2}))
+        })}))};
+    let tool=WechatTool(ctx.clone());
+    assert!(tool.execute(Arguments{action:"read_document".into(),record_id:other_id,..Default::default()}).await.is_err());assert_eq!(calls.load(Ordering::SeqCst),0);
+    let value:Value=serde_json::from_str(&tool.execute(Arguments{action:"read_document".into(),record_id:id.clone(),text:"人工".into(),..Default::default()}).await.unwrap()).unwrap();
+    assert_eq!(value["record_id"],id);assert_eq!(value["next_query"]["page"],2);assert_eq!(value["next_query"]["document_hash"],"authored-fingerprint");assert_eq!(value["next_query"]["text"],"人工");
+    assert_eq!(ctx.result.lock().unwrap().citations[0].id,id);
+    ctx.result.lock().unwrap().scope.conversation_id="other-room".into();
+    assert!(tool.execute(Arguments{action:"read_document".into(),record_id:id,..Default::default()}).await.is_err());assert_eq!(calls.load(Ordering::SeqCst),1);
+}
+
+#[tokio::test]
+async fn document_cancellation_discards_host_result() {
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("authored.db");let mut store=Store::open(&path).unwrap();let mut data=batch("first","人工文件");data.records[0].kind="file".into();store.ingest(&[data]).unwrap();
+    let id=store.query(&Query{limit:1,..Default::default()}).unwrap().records[0].id.clone();let token=CancellationToken::new();let signal=token.clone();
+    let ctx=RunContext{path,account:"first".into(),gate:Arc::new(||Box::pin(async{Ok(())})),events:Arc::new(|_|{}),cancel:token,result:Arc::new(Mutex::new(RunResult::running())),documents:Some(Arc::new(move |_,_,_,_,_|{signal.cancel();Box::pin(std::future::pending())}))};
+    let outcome=WechatTool(ctx.clone()).execute(Arguments{action:"read_document".into(),record_id:id,..Default::default()}).await;
+    assert!(outcome.is_err());assert!(ctx.result.lock().unwrap().citations.is_empty());assert!(ctx.result.lock().unwrap().blocks.is_empty());
+}
+
+#[test]
+fn draft_history_migration_recovery_and_trash_preserve_account_boundaries() {
+    use lookwechat_agent::{scope::QueryScope, storage::Draft};
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("old-ai.db");
+    let old=rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch("CREATE TABLE sessions(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL);").unwrap();drop(old);
+    let mut db=AgentStore::open(&path).unwrap();
+    let mut initial=RunResult::running();initial.selection=Some(json!({"record_id":"authored-reference"}));
+    initial.scope=QueryScope{conversation_id:"room".into(),..Default::default()};
+    let id=db.begin_with_result("authored-run",None,"first","人工问题",&initial).unwrap();
+    db.recover().unwrap();let result=&db.turns(&id,"first").unwrap()[0].result;
+    assert_eq!(result.state,"interrupted");assert_eq!(result.selection,initial.selection);assert!(result.scope==initial.scope);
+    let draft=Draft{text:"人工待发送问题".into(),selection:initial.selection.clone(),scope:initial.scope.clone()};
+    db.save_draft("first",&id,draft.clone()).unwrap();db.save_draft("first","",draft.clone()).unwrap();
+    assert!(db.draft("second",&id).is_err());assert!(db.draft("second","").unwrap().text.is_empty());
+    assert!(db.save_draft("second",&id,draft).is_err());assert!(db.rename_session(&id,"second","不能修改").is_err());
+    assert!(db.rename_session(&id,"first"," \n ").is_err());db.rename_session(&id,"first","人工新标题").unwrap();
+    assert_eq!(db.sessions("first").unwrap()[0].title,"人工新标题");
+    assert!(db.trash_session(&id,"second",false).is_err());db.trash_session(&id,"first",false).unwrap();
+    assert!(db.sessions("first").unwrap().is_empty());assert_eq!(db.session_list("first",true).unwrap().len(),1);
+    assert!(db.turns(&id,"first").is_err());assert!(db.draft("first",&id).is_err());
+    db.trash_session(&id,"first",true).unwrap();drop(db);
+    let reopened=AgentStore::open(path).unwrap();assert_eq!(reopened.draft("first",&id).unwrap().text,"人工待发送问题");
+    assert_eq!(reopened.turns(&id,"first").unwrap().len(),1);
+}
+
+#[tokio::test]
+async fn host_scope_cannot_be_widened_by_search_context_or_direct_ids() {
+    use lookwechat_agent::scope::QueryScope;
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("scope.db");let mut store=Store::open(&path).unwrap();
+    let mut data=batch("first","人工范围内");
+    let mut outside=data.records[0].clone();outside.source_id="2".into();outside.text="OUTSIDE_SCOPE".into();outside.occurred_at="2026-09-15T00:00:00Z".into();data.records.push(outside);
+    let mut other=data.records[0].clone();other.source_id="3".into();other.conversation_id="other-room".into();other.text="OTHER_ROOM".into();data.records.push(other);
+    let mut unknown=data.records[0].clone();unknown.source_id="4".into();unknown.details["timestamp_known"]=json!(false);data.records.push(unknown);
+    store.ingest(&[data]).unwrap();
+    let rows=store.query(&Query{account_id:"first".into(),limit:20,..Default::default()}).unwrap().records;
+    let mut scope=QueryScope{conversation_id:"room".into(),date_from:"2026-09-14T00:00:00Z".into(),date_until:"2026-09-15T00:00:00Z".into()};scope.validate().unwrap();
+    let mut result=RunResult::running();result.scope=scope.clone();
+    let ctx=RunContext{ documents: None,path,account:"first".into(),gate:Arc::new(||Box::pin(async{Ok(())})),events:Arc::new(|_|{}),cancel:CancellationToken::new(),result:Arc::new(Mutex::new(result))};
+    let tool=WechatTool(ctx.clone());
+    let output=tool.execute(Arguments{action:"search".into(),date_from:"2020-01-01T00:00:00Z".into(),date_until:"2030-01-01T00:00:00Z".into(),..Default::default()}).await.unwrap();
+    let parsed:Value=serde_json::from_str(&output).unwrap();assert_eq!(parsed["returned"],1);assert!(!output.contains("OUTSIDE_SCOPE"));assert!(!output.contains("OTHER_ROOM"));
+    assert!(tool.execute(Arguments{action:"search".into(),conversation_id:"other-room".into(),..Default::default()}).await.is_err());
+    for row in &rows { if !scope.contains(row) { for action in ["read_message","context","asset_sources"] { assert!(tool.execute(Arguments{action:action.into(),record_id:row.id.clone(),..Default::default()}).await.is_err()); } } }
+    let inside=rows.iter().find(|r|scope.contains(r)).unwrap();
+    let context=tool.execute(Arguments{action:"context".into(),record_id:inside.id.clone(),..Default::default()}).await.unwrap();assert!(!context.contains("OUTSIDE_SCOPE"));
+    let conversations=tool.execute(Arguments{action:"conversations".into(),..Default::default()}).await.unwrap();assert!(!conversations.contains("OTHER_ROOM"));
+    let mut inverted=QueryScope{date_from:"2026-09-15T00:00:00Z".into(),date_until:"2026-09-14T00:00:00Z".into(),..Default::default()};assert!(inverted.validate().is_err());
+}
+
 #[test]
 fn offline_account_scope_requires_unique_imported_wechat_account() {
     let temp = tempfile::tempdir().unwrap();
@@ -70,7 +152,7 @@ async fn tools_enforce_account_and_project_only_safe_message_fields() {
         .records[0]
         .id
         .clone();
-    let ctx = RunContext {
+    let ctx = RunContext { documents: None,
         path,
         account: "first".into(),
         gate: Arc::new(|| Box::pin(async { Ok(()) })),
@@ -145,7 +227,7 @@ async fn tools_enforce_account_and_project_only_safe_message_fields() {
 }
 #[tokio::test]
 async fn changed_account_gate_prevents_any_tool_read() {
-    let ctx = RunContext {
+    let ctx = RunContext { documents: None,
         path: "does-not-exist.db".into(),
         account: "first".into(),
         gate: Arc::new(|| Box::pin(async { Err("账号已变化".into()) })),
@@ -174,7 +256,7 @@ async fn result_continuation_retains_filters_and_persists_without_raw_data() {
         let mut row = template.clone(); row.source_id = i.to_string(); row.saved = true; row
     }).collect();
     store.ingest(&[authored, batch("second", "人工分页待办")]).unwrap();
-    let ctx = RunContext { path, account: "first".into(), gate: Arc::new(|| Box::pin(async { Ok(()) })), events: Arc::new(|_| {}), cancel: CancellationToken::new(), result: Arc::new(Mutex::new(RunResult::running())) };
+    let ctx = RunContext { documents: None, path, account: "first".into(), gate: Arc::new(|| Box::pin(async { Ok(()) })), events: Arc::new(|_| {}), cancel: CancellationToken::new(), result: Arc::new(Mutex::new(RunResult::running())) };
     let tool = WechatTool(ctx.clone());
     let first: Value = serde_json::from_str(&tool.execute(Arguments {
         action: "search".into(), text: "人工分页".into(), kind: "text".into(), saved_only: true,
@@ -217,7 +299,7 @@ async fn long_message_reads_use_character_offsets_and_reports_are_persistable() 
         .records[0]
         .id
         .clone();
-    let ctx = RunContext {
+    let ctx = RunContext { documents: None,
         path,
         account: "first".into(),
         gate: Arc::new(|| Box::pin(async { Ok(()) })),

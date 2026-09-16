@@ -23,3 +23,8 @@ it('renders only verified citations and never loads model-supplied remote images
   const html=renderToStaticMarkup(createElement(AiAnswer,{text:'[[record:fake]] ![remote](https://example.com/tracker) <script>alert(1)</script> [link](https://example.com/?secret=x)',citations:[],onCitation:()=>{}}));
   expect(html).toContain('来源未核实');expect(html).not.toContain('<img');expect(html).not.toContain('<script');expect(html).not.toContain('href=');
 });
+it('recognizes a provider bare-ID citation only when its source was actually returned',()=>{
+  const id='a'.repeat(64);const fake='b'.repeat(64);
+  const html=renderToStaticMarkup(createElement(AiAnswer,{text:`[[${id}]] [[record:${id}]] [[${fake}]]`,citations:[{id,conversation_name:'人工来源',sender:'人工本人',occurred_at:'',text:'人工证据'}],onCitation:()=>{}}));
+  expect(html.match(/class="ai-citation"/g)).toHaveLength(2);expect(html).toContain('来源未核实');expect(html).not.toContain(fake);
+});

@@ -112,7 +112,7 @@ async fn streamed_agent_reads_sqlite_returns_citations_and_completes_tool_roundt
     .await;
     let gates = Arc::new(AtomicUsize::new(0));
     let calls = gates.clone();
-    let ctx = RunContext {
+    let ctx = RunContext { documents: None,
         path,
         account: "authored_account".into(),
         gate: Arc::new(move || {
@@ -179,7 +179,7 @@ async fn cancellation_stops_waiting_for_provider() {
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let token = CancellationToken::new();
     let stop = token.clone();
-    let ctx = RunContext {
+    let ctx = RunContext { documents: None,
         path: "unused.db".into(),
         account: "authored".into(),
         gate: Arc::new(|| Box::pin(async { Ok(()) })),
@@ -261,7 +261,7 @@ async fn account_change_before_second_request_prevents_sending_retrieved_content
     ])
     .await;
     let gates = Arc::new(AtomicUsize::new(0));
-    let ctx = RunContext {
+    let ctx = RunContext { documents: None,
         path,
         account: "authored_account".into(),
         gate: Arc::new(move || {

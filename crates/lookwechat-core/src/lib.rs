@@ -205,6 +205,11 @@ fn read_cte(query: &Query) -> Result<(String, Vec<rusqlite::types::Value>)> {
             AND (?6 = '' OR origin=?6)
             AND (?7 = '' OR account_id=?7) AND (?8 = '' OR conversation_id=?8)
             AND (?9='' OR coalesce((SELECT category FROM profiles WHERE profiles.account_id=record_index.account_id AND profiles.username=record_index.conversation_id),'unknown')=?9)".to_string();
+    if query.text.trim().chars().count() >= 3 && !query.text.contains('\0') {
+        // FTS only narrows candidates. The instr predicate above remains authoritative,
+        // and quoting prevents user punctuation becoming FTS query syntax.
+        condition.push_str(" AND rowid IN (SELECT rowid FROM record_fts WHERE record_fts MATCH ('\"'||replace(lower(?1),'\"','\"\"')||'\"'))");
+    }
     // Explicit equalities let SQLite seek the account/conversation index.
     // Keep all user input bound; only fixed SQL clauses are assembled here.
     for (value, clause) in [
@@ -269,7 +274,7 @@ impl Store {
         let version: u32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version == 0 {
             connection.execute_batch(include_str!("../migrations/001_initial.sql"))?;
-        } else if version > 7 {
+        } else if version > 8 {
             return Err(Error::Invalid(
                 "数据库版本比当前应用新，请升级 LookWechat".into(),
             ));
@@ -291,6 +296,9 @@ impl Store {
         }
         if version < 7 {
             connection.execute_batch(include_str!("../migrations/007_room_members.sql"))?;
+        }
+        if version < 8 {
+            connection.execute_batch(include_str!("../migrations/008_full_text.sql"))?;
         }
         Ok(Self { connection })
     }

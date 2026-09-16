@@ -12,6 +12,7 @@ pub struct Session {
     pub id: String,
     pub title: String,
     pub updated_at: String,
+    pub deleted_at: Option<String>,
 }
 #[derive(Serialize)]
 pub struct Turn {
@@ -19,7 +20,43 @@ pub struct Turn {
     pub prompt: String,
     pub result: RunResult,
 }
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Draft {
+    pub text: String,
+    pub selection: Option<serde_json::Value>,
+    pub scope: crate::scope::QueryScope,
+}
 impl AgentStore {
+    pub fn rename_session(&self, id: &str, account: &str, title: &str) -> Result<(), String> {
+        self.check_session(id, account)?;
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > 100 || title.chars().any(char::is_control) { return Err("标题须为 1–100 个字符，不能包含换行".into()); }
+        self.0.execute("UPDATE sessions SET title=?3 WHERE id=?1 AND account_id=?2", params![id,account,title]).map_err(|_| "重命名失败")?;
+        Ok(())
+    }
+    pub fn trash_session(&self, id: &str, account: &str, restore: bool) -> Result<(), String> {
+        let changed = self.0.execute("UPDATE sessions SET deleted_at=?3 WHERE id=?1 AND account_id=?2",
+            params![id,account,if restore { None } else { Some(chrono::Utc::now().to_rfc3339()) }]).map_err(|_| "更新回收站失败")?;
+        if changed != 1 { return Err("找不到此账号的对话".into()); }
+        Ok(())
+    }
+    pub fn draft(&self, account: &str, session: &str) -> Result<Draft, String> {
+        if !session.is_empty() { self.check_session(session, account)?; }
+        let data: Option<String> = self.0.query_row("SELECT payload FROM drafts WHERE account_id=?1 AND session_id=?2",params![account,session],|r|r.get(0))
+            .optional().map_err(|_| "读取草稿失败")?;
+        data.map(|s| serde_json::from_str(&s).map_err(|_| "草稿格式错误".into())).unwrap_or_else(|| Ok(Draft::default()))
+    }
+    pub fn save_draft(&self, account: &str, session: &str, mut draft: Draft) -> Result<(), String> {
+        if account.is_empty() { return Err("草稿账号未确认".into()); }
+        if !session.is_empty() { self.check_session(session, account)?; }
+        draft.scope.validate()?;
+        let payload=serde_json::to_string(&draft).map_err(|_| "草稿格式错误")?;
+        if draft.text.chars().count()>6000 || payload.len()>40000 { return Err("草稿超过长度上限".into()); }
+        self.0.execute("INSERT INTO drafts VALUES(?1,?2,?3) ON CONFLICT(account_id,session_id) DO UPDATE SET payload=excluded.payload",params![account,session,payload]).map_err(|_| "保存草稿失败")?;
+        Ok(())
+    }
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
         let c = Connection::open(path).map_err(|_| "无法打开 AI 任务库")?;
         c.busy_timeout(Duration::from_secs(3))
@@ -29,6 +66,11 @@ impl AgentStore {
             CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),prompt TEXT NOT NULL,result TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS turns_session ON turns(session_id,created_at);").map_err(|_|"无法初始化 AI 任务库")?;
+        let has_deleted: bool = c.prepare("PRAGMA table_info(sessions)").map_err(|_| "历史升级失败")?
+            .query_map([], |r| r.get::<_, String>(1)).map_err(|_| "历史升级失败")?
+            .any(|name| name.is_ok_and(|v| v == "deleted_at"));
+        if !has_deleted { c.execute_batch("ALTER TABLE sessions ADD COLUMN deleted_at TEXT;").map_err(|_| "历史升级失败")?; }
+        c.execute_batch("CREATE TABLE IF NOT EXISTS drafts(account_id TEXT NOT NULL,session_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account_id,session_id));").map_err(|_| "草稿初始化失败")?;
         Ok(Self(c))
     }
     pub fn recover(&self) -> Result<(), String> {
@@ -83,13 +125,17 @@ impl AgentStore {
         self.settings_view()
     }
     pub fn sessions(&self, account: &str) -> Result<Vec<Session>, String> {
-        let mut s=self.0.prepare("SELECT id,title,updated_at FROM sessions WHERE account_id=?1 ORDER BY updated_at DESC LIMIT 200").map_err(|_|"读取 AI 会话失败")?;
+        self.session_list(account, false)
+    }
+    pub fn session_list(&self, account: &str, trash: bool) -> Result<Vec<Session>, String> {
+        let mut s=self.0.prepare("SELECT id,title,updated_at,deleted_at FROM sessions WHERE account_id=?1 AND (deleted_at IS NOT NULL)=?2 ORDER BY updated_at DESC LIMIT 200").map_err(|_|"读取 AI 会话失败")?;
         let rows = s
-            .query_map([account], |r| {
+            .query_map(params![account, trash], |r| {
                 Ok(Session {
                     id: r.get(0)?,
                     title: r.get(1)?,
                     updated_at: r.get(2)?,
+                    deleted_at: r.get(3)?,
                 })
             })
             .map_err(|_| "读取 AI 会话失败")?;
@@ -100,7 +146,7 @@ impl AgentStore {
         let ok: bool = self
             .0
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND account_id=?2)",
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND account_id=?2 AND deleted_at IS NULL)",
                 params![id, account],
                 |r| r.get(0),
             )
@@ -140,6 +186,9 @@ impl AgentStore {
         account: &str,
         prompt: &str,
     ) -> Result<String, String> {
+        self.begin_with_result(run, session, account, prompt, &RunResult::running())
+    }
+    pub fn begin_with_result(&mut self, run: &str, session: Option<&str>, account: &str, prompt: &str, initial: &RunResult) -> Result<String, String> {
         let id = session
             .map(String::from)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -147,11 +196,11 @@ impl AgentStore {
             self.check_session(&id, account)?;
         }
         let now = chrono::Utc::now().to_rfc3339();
-        let payload = serde_json::to_string(&RunResult::running()).map_err(|_| "任务格式错误")?;
+        let payload = serde_json::to_string(initial).map_err(|_| "任务格式错误")?;
         let tx = self.0.transaction().map_err(|_| "无法开始任务")?;
         if session.is_none() {
             tx.execute(
-                "INSERT INTO sessions VALUES(?1,?2,?3,?4)",
+                "INSERT INTO sessions(id,account_id,title,updated_at) VALUES(?1,?2,?3,?4)",
                 params![
                     id,
                     account,

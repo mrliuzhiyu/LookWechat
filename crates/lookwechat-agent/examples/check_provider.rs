@@ -39,7 +39,7 @@ async fn check() -> Result<(), String> {
             let id = uuid::Uuid::new_v4().to_string();
             let prompt="请实际调用 wechat_library 检索本机已导入的聊天中包含‘项目’的近期记录，概括最多三条并逐条附上精确消息来源。只查一页，不需要报告文件；如果没有命中，如实说明。说明只覆盖本机已导入数据。";
             db.begin(&id,None,&account,prompt)?;
-            let context=RunContext {path:library.clone(),account:account.clone(),gate,events:Arc::new(|_|{}),
+            let context=RunContext { documents: None,path:library.clone(),account:account.clone(),gate,events:Arc::new(|_|{}),
                 cancel:tokio_util::sync::CancellationToken::new(),result:Arc::new(Mutex::new(RunResult::running()))};
             let result=runtime::run(settings,key,prompt.into(),vec![],context).await;
             db.finish(&id,&result)?;

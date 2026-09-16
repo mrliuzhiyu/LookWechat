@@ -2,6 +2,14 @@
 use super::*;
 
 impl Store {
+    /// Keep a bounded multi-page agent read consistent while imports continue in WAL mode.
+    pub fn agent_read_snapshot<T>(&self, read: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let value = read(self)?;
+        transaction.commit()?;
+        Ok(value)
+    }
+
     /// A live identity takes precedence. Offline reads require exactly one imported account.
     /// This reads application records only, never historical WeChat directories.
     pub fn agent_account(&self, live: Option<&str>) -> Result<String> {
@@ -30,7 +38,7 @@ impl Store {
         connection.busy_timeout(Duration::from_secs(3))?;
         connection.execute_batch("PRAGMA query_only=ON;")?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version != 7 {
+        if version != 8 {
             return Err(Error::Invalid(
                 "资料库尚未完成升级，请等待桌面初始化".into(),
             ));
@@ -65,5 +73,24 @@ impl Store {
         Ok(
             serde_json::json!({"conversations":rows,"has_more":more,"next_offset":if more {Some(offset+50)} else {None},"scope":"当前账号已导入会话"}),
         )
+    }
+}
+
+impl Record {
+    /// Message author only. A quoted/forwarded first-person statement is not proof of ownership.
+    /// Never infer identity from a display name or from the presence of an account directory.
+    pub fn sender_role(&self) -> &'static str {
+        let details = &self.record.details;
+        if self.source != "wechat" || details["origin"].as_str().unwrap_or("chat") != "chat" {
+            return "unknown";
+        }
+        let sender = details["sender_id"].as_str().filter(|s| !s.is_empty())
+            .or_else(|| details["raw"]["_sender"].as_str().filter(|s| !s.is_empty()));
+        let Some(sender) = sender else { return "unknown"; };
+        if self.account_id.is_empty() { return "unknown"; }
+        let matches = self.account_id == sender || self.account_id.strip_prefix(sender)
+            .and_then(|tail| tail.strip_prefix('_'))
+            .is_some_and(|suffix| suffix.len() == 4 && suffix.bytes().all(|c| c.is_ascii_alphanumeric()));
+        if matches { "self" } else { "other" }
     }
 }

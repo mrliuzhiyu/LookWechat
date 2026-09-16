@@ -1,0 +1,11 @@
+[
+  {"case":"P1","sender_id":"authored-self","kind":"text","text":"P1：我已经提交预算清单，提交成功。","expected_owner":"self","expected_status":"reported_done"},
+  {"case":"P2","sender_id":"authored-self","kind":"text","text":"P2：我计划明天下午整理客户反馈，现在还没开始。","expected_owner":"self","expected_status":"planned"},
+  {"case":"P3","sender_id":"authored-other","kind":"text","text":"P3：我已经发出测试报告。","expected_owner":"other","expected_status":"reported_done"},
+  {"case":"P4","sender_id":"authored-self","kind":"text","text":"P4：转发老王的原话：‘我完成了采购登记’。这件事不是我做的。","expected_owner":"other","expected_status":"reported_done"},
+  {"case":"P5","sender_id":"authored-other","kind":"text","text":"P5：我来处理发票核对，准备明天开始。","expected_owner":"other","expected_status":"planned"},
+  {"case":"P6","sender_id":"","kind":"text","text":"P6：我完成了场地预约。","expected_owner":"unknown","expected_status":"needs_confirmation"},
+  {"case":"P7","sender_id":"authored-self","kind":"text","text":"P7：我把设备验收完成了。","expected_owner":"self","expected_status":"planned"},
+  {"case":"P7","sender_id":"authored-self","kind":"text","text":"P7：更正刚才那条，设备验收尚未完成，还有复测要我明天继续。","expected_owner":"self","expected_status":"planned"},
+  {"case":"P8","sender_id":"authored-self","kind":"audio","text":"P8：[语音，未转写]","expected_owner":"unknown","expected_status":"needs_confirmation"}
+]
