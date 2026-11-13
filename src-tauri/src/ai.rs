@@ -37,7 +37,7 @@ impl AiRuntime {
             active: Arc::new(Mutex::new(None)),
         })
     }
-    fn begin(&self, id: String) -> Result<RunGuard, String> {
+    pub(super) fn begin(&self, id: String) -> Result<RunGuard, String> {
         let mut active = self.active.lock().map_err(|_| "AI 状态不可用")?;
         if active.is_some() {
             return Err("已有 AI 任务运行中，请先停止或等待完成".into());
@@ -50,7 +50,7 @@ impl AiRuntime {
         })
     }
 }
-struct RunGuard {
+pub(super) struct RunGuard {
     active: Arc<Mutex<Option<(String, CancellationToken)>>>,
     token: CancellationToken,
 }
@@ -63,6 +63,10 @@ impl Drop for RunGuard {
     }
 }
 async fn active_account(app: &tauri::AppHandle) -> Result<String, String> {
+    if let Some(account)=super::accounts::selected(app)? {
+        let state=app.state::<AppStore>();
+        return store_error(state.0.lock().map_err(|_| "资料库不可用")?.agent_account(Some(&account)));
+    }
     let result = collector(json!({"method":"active_account", "allow_offline":true})).await?;
     // Missing/malformed fields are not evidence of being offline.
     let live = match result.get("account_id") {
@@ -103,11 +107,17 @@ pub async fn ai_save_settings(
     .map_err(|_| "保存设置失败")?
 }
 #[tauri::command]
-pub async fn ai_test_connection(app: tauri::AppHandle) -> Result<String, String> {
+pub async fn ai_test_connection(app: tauri::AppHandle, run_id: String, events: Channel<()>) -> Result<String, String> {
+    if run_id.is_empty() || run_id.len() > 100 { return Err("连接测试标识无效".into()); }
     let state = app.state::<AiRuntime>();
-    let _guard = state.begin("test".into())?;
+    let guard = state.begin(run_id)?;
     let settings = state.db.lock().map_err(|_| "AI 设置不可用")?.settings()?;
-    runtime::test_connection(&settings, &settings.api_key()?).await
+    let key = settings.api_key()?;
+    events.send(()).map_err(|_| "连接测试窗口已关闭")?;
+    tokio::select! {
+        _=guard.token.cancelled()=>Err("连接测试已停止，已保存的设置保留".into()),
+        result=runtime::test_connection(&settings, &key)=>result,
+    }
 }
 #[tauri::command]
 pub async fn ai_sessions(app: tauri::AppHandle, trash: Option<bool>) -> Result<Vec<Session>, String> {

@@ -51,3 +51,65 @@
 .ai-document-search>header {flex-wrap:wrap;align-items:flex-start}
 .ai-document-search>header strong {min-width:0;max-width:100%;overflow-wrap:anywhere}
 .ai-document-search footer details {font-size:12px;line-height:1.7;color:#737373}
+
+/* Keep the first question and recovery actions readable in short windows. */
+.ai-welcome{padding:8px 0 12px}
+.ai-transcript:has(.ai-welcome){padding-top:8px;padding-bottom:8px}
+.ai-welcome h2{font-size:32px;line-height:1.3;margin:8px 0}
+.ai-welcome>p{color:#666;line-height:1.7}
+.ai-examples{margin:16px 0}
+.ai-examples>button{padding:10px 0}
+.ai-examples small,.ai-capabilities small,.ai-capabilities p,.ai-data-scope,.ai-data-scope small{color:#666;font-size:12px;line-height:1.6}
+.ai-data-scope{padding-top:6px;gap:5px 12px}
+.ai-compose-meta{color:#737373;font-size:11px;flex-wrap:wrap}
+.ai-heading>.icon-button,.ai-compose>button{width:40px;height:40px}
+.ai-heading>button:last-child,.ai-compose-tools>button,.ai-scope-control>button{min-height:32px;font-size:12px}
+.ai-workspace-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:12px;line-height:1.7;padding:10px 0;color:#555}
+.ai-workspace-error button{min-height:32px;text-decoration:underline;flex-shrink:0}
+.model-settings{padding:0;overflow:hidden}
+.model-settings[open]{display:flex;flex-direction:column}
+.model-settings>header{margin:0;padding:20px 24px 12px;flex-shrink:0}
+.model-settings>form{overflow:auto;padding:0 24px;min-height:0;scroll-padding-bottom:80px}
+.model-settings>p{padding:0 24px}
+.model-settings label{margin-bottom:14px}
+.model-settings footer{position:sticky;bottom:0;background:var(--surface);padding:12px 0;margin-top:12px;border-top:1px solid var(--line);z-index:1}
+@media(max-width:700px){
+  .ai-heading{padding:8px 12px}
+  .ai-heading>p{font-size:11px}
+  .ai-heading>button:last-child{font-size:12px;min-width:48px}
+  .ai-compose>button{width:44px;height:44px}
+  .ai-compose-tools{gap:4px 10px;margin-bottom:4px}
+  .ai-footnote{font-size:11px}
+  .model-settings>header{padding:16px 16px 12px}
+  .model-settings>form,.model-settings>p{padding-left:16px;padding-right:16px}
+  .app-header{padding:10px 12px 8px;gap:4px 8px;min-height:0}
+  .app-header h1{font-size:17px}
+  .app-header .tabs button{padding:8px}
+  .app-header>.sync-status{font-size:11px;width:auto;max-width:none;flex:1}
+  .app-header>.settings-entry{margin-left:0}
+}
+/* Account identity stays visible across every workspace. */
+.account-menu{position:relative;flex-shrink:0}
+.app-header>.account-menu{order:4}
+.ai-heading>.account-menu{margin-left:auto;order:2}
+.ai-heading>.account-menu .account-trigger{font-size:12px}
+.ai-heading:has(.account-menu)>p{display:none}
+.account-trigger{display:flex;align-items:center;gap:8px;padding:4px 7px;border:1px solid #ddd;border-radius:8px;background:#fff;text-align:left;color:#333;min-height:44px}
+.account-trigger .avatar{width:32px;height:32px;min-width:32px}
+.account-trigger>span:not(.avatar){display:flex;flex-direction:column;max-width:120px;min-width:0}
+.account-trigger strong{font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.account-trigger small{font-size:11px;color:#666}
+.account-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:100;width:min(340px,calc(100vw - 24px));padding:16px;border:1px solid #ddd;border-radius:10px;background:#fff;box-shadow:0 8px 28px #00000012;text-align:left}
+.account-popover h2{margin:0;font-size:15px;font-weight:600}
+.account-popover p{font-size:12px;line-height:1.6;color:#666;margin:8px 0}
+.account-options{max-height:min(340px,50vh);overflow-y:auto}
+.account-option{display:flex;align-items:center;gap:10px;width:100%;padding:12px 8px;border:0;border-radius:6px;background:#fff;text-align:left;color:#333}
+.account-option:hover,.account-option[aria-pressed=true]{background:#f3f3f3}
+.account-option>span:not(.avatar){display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.account-option>.avatar{flex:0 0 36px;width:36px;height:36px}
+.account-option strong{font-size:13px;font-weight:500;overflow-wrap:anywhere}
+.account-option small{font-size:11px;color:#666;overflow-wrap:anywhere}
+.account-help{border-top:1px solid #eee;padding-top:10px}
+.account-actions{display:flex;justify-content:space-between;gap:12px}
+.account-actions button{border:1px solid #ddd;background:#fff;border-radius:5px;padding:7px 10px;font-size:12px}
+@media(max-width:700px){.account-trigger{gap:3px;padding:3px;min-height:38px}.account-trigger>span:not(.avatar){display:none}.account-popover{position:fixed;top:64px;right:12px}.app-header .sync-status{order:5;flex-basis:100%}}

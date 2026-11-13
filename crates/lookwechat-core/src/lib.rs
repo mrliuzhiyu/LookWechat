@@ -3,6 +3,8 @@ mod visuals;
 mod audio;
 mod message_display;
 mod agent_read;
+mod accounts;
+pub use accounts::LibraryAccount;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -498,14 +500,18 @@ impl Store {
     }
 
     pub fn conversations(&self, text: &str) -> Result<Vec<Conversation>> {
+        self.account_conversations(text, None)
+    }
+
+    pub fn account_conversations(&self, text: &str, account: Option<&str>) -> Result<Vec<Conversation>> {
         // An empty search must not concatenate/lowercase all historical bodies.
         let having = if text.trim().is_empty() {
             "HAVING ?1=''"
         } else {
             "HAVING max(instr(lower(title||' '||body||' '||url||' '||sender||' '||conversation_name),lower(?1)))>0"
         };
-        let mut stmt=self.connection.prepare(&format!("WITH groups AS (SELECT account_id,conversation_id,count(*) AS n,max(occurred_at) AS latest FROM record_index WHERE origin='chat' GROUP BY account_id,conversation_id {having}) SELECT g.account_id,g.conversation_id,g.latest,g.n,r.conversation_name,r.body,r.sender FROM groups g JOIN record_index r ON r.id=(SELECT id FROM record_index WHERE account_id=g.account_id AND conversation_id=g.conversation_id AND origin='chat' ORDER BY occurred_at DESC,id ASC LIMIT 1) ORDER BY g.latest DESC LIMIT 2000"))?;
-        let rows = stmt.query_map([text.trim()], |r| {
+        let mut stmt=self.connection.prepare(&format!("WITH groups AS (SELECT account_id,conversation_id,count(*) AS n,max(occurred_at) AS latest FROM record_index WHERE origin='chat' AND (?2 IS NULL OR (source='wechat' AND account_id=?2)) GROUP BY account_id,conversation_id {having}) SELECT g.account_id,g.conversation_id,g.latest,g.n,r.conversation_name,r.body,r.sender FROM groups g JOIN record_index r ON r.id=(SELECT id FROM record_index WHERE account_id=g.account_id AND conversation_id=g.conversation_id AND origin='chat' AND (?2 IS NULL OR source='wechat') ORDER BY occurred_at DESC,id ASC LIMIT 1) ORDER BY g.latest DESC LIMIT 2000"))?;
+        let rows = stmt.query_map(params![text.trim(),account], |r| {
             Ok(Conversation {
                 account_id: r.get(0)?,
                 conversation_id: r.get(1)?,

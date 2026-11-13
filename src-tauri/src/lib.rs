@@ -17,6 +17,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 mod playback;
 mod ai;
+mod accounts;
 use playback::{prepare_media, cancel_media, MediaRuntime};
 
 struct AppStore(Mutex<Store>);
@@ -31,7 +32,8 @@ fn store_error<T>(result: lookwechat_core::Result<T>) -> Result<T, String> {
 }
 
 #[tauri::command]
-async fn query_records(query: Query, state: State<'_, AppStore>) -> Result<Page, String> {
+async fn query_records(app: tauri::AppHandle, query: Query, state: State<'_, AppStore>) -> Result<Page, String> {
+    let query=accounts::scoped(&app,query)?;
     let store = state.0.lock().map_err(|_| "数据服务暂不可用")?;
     let mut page = store_error(store.query(&query))?;
     for row in &mut page.records {
@@ -40,8 +42,9 @@ async fn query_records(query: Query, state: State<'_, AppStore>) -> Result<Page,
     Ok(page)
 }
 #[tauri::command]
-async fn get_stats(state: State<'_, AppStore>) -> Result<Stats, String> {
-    store_error(state.0.lock().map_err(|_| "数据服务暂不可用")?.stats())
+async fn get_stats(app: tauri::AppHandle, state: State<'_, AppStore>) -> Result<Stats, String> {
+    let account=accounts::selected(&app)?.ok_or("请先选择账号资料库")?;
+    store_error(state.0.lock().map_err(|_| "数据服务暂不可用")?.account_stats(&account))
 }
 #[tauri::command]
 fn set_saved(id: String, saved: bool, state: State<AppStore>) -> Result<(), String> {
@@ -429,22 +432,26 @@ async fn run_collector_stream(app: &tauri::AppHandle, method: &str) -> Result<()
 
 #[tauri::command]
 async fn list_conversations(
+    app: tauri::AppHandle,
     text: String,
     state: State<'_, AppStore>,
 ) -> Result<Vec<Conversation>, String> {
+    let account=accounts::selected(&app)?.ok_or("请先选择账号资料库")?;
     store_error(
         state
             .0
             .lock()
             .map_err(|_| "资料库不可用")?
-            .conversations(&text),
+            .account_conversations(&text,Some(&account)),
     )
 }
 #[tauri::command]
 async fn date_buckets(
+    app: tauri::AppHandle,
     query: Query,
     state: State<'_, AppStore>,
 ) -> Result<Vec<lookwechat_core::DateBucket>, String> {
+    let query=accounts::scoped(&app,query)?;
     store_error(
         state
             .0
@@ -709,6 +716,7 @@ async fn export_records(
     query: Query,
     format: String,
 ) -> Result<bool, String> {
+    let query=accounts::scoped(&app,query)?;
     if !["json", "markdown"].contains(&format.as_str()) {
         return Err("不支持的导出格式".into());
     }
@@ -754,12 +762,15 @@ pub fn run() {
                 path.join("lookwechat.sqlite3"),
             )?)));
             app.manage(MediaRuntime::default());
+            app.manage(accounts::AccountRuntime::default());
             app.manage(ai::AiRuntime::open(path.join("lookwechat-ai.sqlite3"))?);
             app.manage(SyncRuntime{running:AtomicBool::new(false),status:Mutex::new(json!({"state":"checking","message":"正在连接微信","inserted":0,"scanned":0,"unavailable":0,"has_more":false})),finished:Mutex::new(None)});
             app.manage(LiveRuntime(SyncRuntime{running:AtomicBool::new(false),status:Mutex::new(json!({"state":"idle","inserted":0})),finished:Mutex::new(None)}));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            accounts::library_accounts,
+            accounts::select_library_account,
             query_records,
             get_stats,
             set_saved,

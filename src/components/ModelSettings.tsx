@@ -8,23 +8,32 @@ export function ModelSettings({onClose}:{onClose:()=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [config,setConfig]=useState<Settings|null>(null);
   const [key,setKey]=useState('');const [clearKey,setClearKey]=useState(false);
-  const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');
+  const [phase,setPhase]=useState<'idle'|'saving'|'testing'>('idle');const [message,setMessage]=useState('');
+  const busy=phase!=='idle';const testRun=useRef<string|null>(null);
   const alive=useRef(true);
-  useEffect(()=>{alive.current=true;dialog.current?.showModal();void backend.aiSettings().then(v=>{if(alive.current)setConfig(v);}).catch(e=>{if(alive.current)setMessage(errorMessage(e));});return()=>{alive.current=false;};},[]);
+  useEffect(()=>{alive.current=true;dialog.current?.showModal();void backend.aiSettings().then(v=>{if(alive.current)setConfig(v);}).catch(e=>{if(alive.current)setMessage(errorMessage(e));});return()=>{alive.current=false;if(testRun.current)void backend.aiCancel(testRun.current).catch(()=>{});};},[]);
+  function close(){if(phase==='saving')return;onClose();}
   async function save(test=false){
-    if(!config || busy)return;setBusy(true);setMessage('');
+    if(!config || busy)return;setPhase('saving');setMessage('正在保存设置…');
     let didSave=false;
     try{
       const {has_api_key:_,...fields}=config;
       const saved=await backend.aiSaveSettings({...fields,api_key:clearKey?'':key||null});
       didSave=true;
       if(alive.current){setConfig(saved);setKey('');setClearKey(false);setMessage(test?'正在验证流式输出和工具调用…':'模型设置已保存');}
-      if(test){const result=await backend.aiTestConnection();if(alive.current)setMessage(result);}
+      if(test && alive.current){
+        const id=crypto.randomUUID();testRun.current=id;setPhase('testing');
+        const result=await backend.aiTestConnection(id,()=>{
+          // Closing before the host starts must also cancel the late-started test.
+          if(!alive.current)void backend.aiCancel(id).catch(()=>{});
+        });
+        if(alive.current)setMessage(result);
+      }
     }catch(e){if(alive.current)setMessage(`${didSave?'设置已保存，但连接测试未通过：':'设置未保存：'}${errorMessage(e)}`);}
-    finally{if(alive.current)setBusy(false);}
+    finally{testRun.current=null;if(alive.current)setPhase('idle');}
   }
-  return <dialog className="model-settings" aria-label="模型设置" ref={dialog} onCancel={event=>{if(busy)event.preventDefault();else onClose();}}>
-    <header><div><h2>模型设置</h2><p>连接你使用的模型服务</p></div><button className="icon-button" aria-label="关闭设置" disabled={busy} onClick={onClose}><X/></button></header>
+  return <dialog className="model-settings" aria-label="模型设置" ref={dialog} onCancel={event=>{event.preventDefault();close();}}>
+    <header><div><h2>模型设置</h2><p>连接你使用的模型服务</p></div><button className="icon-button" aria-label="关闭设置" disabled={phase==='saving'} onClick={close}><X/></button></header>
     {!desktop && <p className="ai-note">网页仅供预览。请在桌面应用中保存 API 设置。</p>}
     {config && <form onSubmit={event=>{event.preventDefault();void save();}}>
       <fieldset disabled={busy || !desktop}>
@@ -38,6 +47,7 @@ export function ModelSettings({onClose}:{onClose:()=>void}) {
       <p className="ai-note">任务在本机运行。使用远程 API 时，问题和检索到的相关聊天片段会发送至上方地址。密钥保存在系统凭据存储中，不进入聊天库或日志。</p>
       <p className="ai-note">测试连接仅发送人工测试文本，会验证流式输出和工具调用，并可能产生少量 API 费用。</p>
       <p role="status" className="ai-settings-status">{message}</p>
+      {phase==='testing' && <p className="ai-note">正在测试连接，可关闭窗口停止测试；已保存的设置会保留。</p>}
       <footer><button type="button" className="ai-secondary" disabled={busy || !desktop} onClick={()=>void save(true)}>{busy?'正在处理…':'保存并测试连接'}</button><button className="ai-primary" disabled={busy || !desktop} type="submit">保存设置</button></footer>
     </form>}
     {!config && <p role="status">{message||'正在读取设置…'}</p>}

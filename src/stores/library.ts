@@ -6,6 +6,7 @@ import {beforeMessage,mergeMessages,compareRecords,feedKey,mergeFeed} from '../d
 
 type Collection = 'all' | 'saved' | 'wechat' | 'demo';
 interface Library {
+  accountId:string;setAccount(accountId:string):void;
   revision:number;
   period:string; setPeriod(value:string):void;
   category: string; setCategory(category: string): void;
@@ -20,11 +21,11 @@ interface Library {
   setOffset(value: number): void; select(id: string | null): void; refresh(background?: boolean): Promise<void>;
 }
 let requestVersion = 0;
-export function queryFor(state: Pick<Library, 'collection' | 'search' | 'kind' | 'offset'> & Partial<Pick<Library, 'view' | 'origin' | 'conversation' | 'category' | 'period'>>): Query {
+export function queryFor(state: Pick<Library, 'collection' | 'search' | 'kind' | 'offset'> & Partial<Pick<Library, 'accountId' | 'view' | 'origin' | 'conversation' | 'category' | 'period'>>): Query {
   return { ...dateRange(state.period ?? ''), text: state.search, kind: state.kind, source: ['wechat', 'demo'].includes(state.collection) ? state.collection : '',
     saved_only: state.view === 'saved' || state.collection === 'saved', offset: state.offset, limit: 60,
     view: state.view, origin: state.view === 'chats' ? 'chat' : state.origin, category: state.category,
-    account_id: state.view === 'chats' ? state.conversation?.account_id ?? '' : '',
+    account_id: state.accountId || (state.view === 'chats' ? state.conversation?.account_id ?? '' : ''),
     conversation_id: state.view === 'chats' ? state.conversation?.conversation_id ?? '' : '' };
 }
 export function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
@@ -34,6 +35,7 @@ export const useLibrary = create<Library>((set, get) => {
   let morePending: {revision:number;promise:Promise<void>} | null=null;
   const change=(patch:Partial<Library>)=>{requestVersion++;set({loading:true,error:null,loadingOlder:false,historyError:null,historyDone:false,loadingMore:false,moreError:null,feedDone:false,page:{records:[],total:0},...patch,revision:get().revision+1});};
   return ({
+  accountId:'',setAccount:accountId=>change({accountId,conversation:null,conversations:[],conversationCounts:{},stats:emptyStats,selected:null,search:'',kind:'',origin:'',period:'',offset:0,category:get().view==='chats'?'private':''}),
   revision:0, period:'', setPeriod:period=>change({period,offset:0,selected:null,page:{records:[],total:0}}),
   category: 'private', setCategory: category => change({ category, period:'', offset: 0, conversation: null, conversations:[], loading:true, selected: null, page: {records:[],total:0} }),
   view: 'chats', origin: '', conversation: null, conversations: [], conversationCounts: {},
@@ -106,7 +108,7 @@ export const useLibrary = create<Library>((set, get) => {
       if(waitForMore)await waitForMore;
       if(request!==requestVersion)return;
       if (get().view === 'chats') {
-        const all = await backend.conversations(get().search);
+        const all = (await backend.conversations(get().search)).filter(c=>!get().accountId || c.account_id===get().accountId);
         const conversationCounts: Record<string,number>={'':all.length};
         for(const c of all)conversationCounts[c.category ?? 'unknown']=(conversationCounts[c.category ?? 'unknown'] ?? 0)+1;
         const conversations = all.filter(c => !get().category || (c.category ?? 'unknown') === get().category);

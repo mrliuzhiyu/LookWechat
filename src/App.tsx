@@ -1,4 +1,6 @@
 import {MessageText} from './components/MessageText';
+import {AccountMenu} from './components/AccountMenu';
+import {useAccounts} from './hooks/useAccounts';
 import './ai.css';
 import {DocumentPreview} from './components/Documents';
 import { PlaybackViewer, MediaTile, playable } from './components/Playback';
@@ -100,6 +102,11 @@ export default function App() {
   const [aiOpened,setAiOpened]=useState(false);
   const [settings,setSettings]=useState(false);
   const lib = useLibrary();
+  const account=useAccounts(id=>{
+    if(id===useLibrary.getState().accountId)return;
+    clearReader();setImage(null);setPlaying(null);setAlbumImage(null);setMenu(false);
+    useLibrary.getState().setAccount(id);
+  });
   const [sync, setSync] = useState(initialSync);
   const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -123,7 +130,7 @@ export default function App() {
     async function tick() {
       let delay = 8000;
       try {
-        const result = await synchronize(); if (disposed) return; setSync(result);
+        const result = await synchronize(); if (disposed) return; setSync(result);void account.refresh();
         const progress=JSON.stringify([result.state,result.inserted,result.scanned,result.unavailable,result.has_more,result.live_state,result.live_inserted]);
         // No full library reload merely because another status poll completed.
         if(progress!==lastProgress && (result.state!=='reading' || result.inserted>0 || result.scanned>0 || (result.live_inserted ?? 0)>0))await useLibrary.getState().refresh(true);
@@ -134,7 +141,7 @@ export default function App() {
       if (!disposed && desktop) timer = setTimeout(() => void tick(), delay);
     }
     // Render the committed local library before starting decryption/media work.
-    void useLibrary.getState().refresh().then(()=>{if(!disposed)void tick();});
+    void account.refresh().then(()=>useLibrary.getState().refresh()).then(()=>{if(!disposed)void tick();});
     return () => { disposed = true; clearTimeout(timer); };
   }, []);
   useEffect(() => { if(lib.revision===0)return;const timer = setTimeout(() => void lib.refresh(), 180); return () => clearTimeout(timer); }, [lib.revision, lib.refresh]);
@@ -154,14 +161,18 @@ export default function App() {
     catch (error) { setNotice(errorMessage(error)); }
   }
   async function action(fn: () => Promise<void>) { if (busy) return; setBusy(true); setMenu(false); try { await fn(); } catch (error) { setNotice(errorMessage(error)); } finally { setBusy(false); } }
+  const offline=!!account.overview?.selected && !account.overview.detection_error && account.overview.selected!==account.overview.live_account;
+  const chooseAccount=!!account.overview?.accounts.length && !account.overview.selected;
+  const statusMessage=offline?'正在查看本地历史资料 · 更新内容需登录此账号':sync.message;
   const feedFooter=<div ref={feed.bottom} className="feed-status" role="status">{lib.loadingMore ? '正在加载更多…' : lib.moreError ? <><span>暂时没能加载，向下滑动重试</span><button className="text-button" onClick={()=>void lib.loadMore()}>重试加载</button></> : lib.page.records.length ? lib.feedDone ? '已显示全部内容' : `已加载 ${lib.page.records.length} 条 · 下滑继续` : ''}</div>;
-  return <main className="app">
+  return <main className="app" inert={account.switching} aria-busy={account.switching}>
     <header className="app-header"><h1>LookWechat</h1><nav className="tabs" aria-label="内容分类">{([['chats','聊天'],['materials','资料'],['saved','收藏']] as [View,string][]).map(([view,label]) => <button key={view} aria-current={!ai && lib.view === view ? 'page' : undefined} onClick={() => { setAi(false); clearReader(); lib.setView(view); }}>{label}</button>)}<button aria-current={ai?'page':undefined} onClick={()=>{clearReader();setAiOpened(true);setAi(true);}}>AI</button></nav>
       <button className="icon-button settings-entry" aria-label="设置" onClick={()=>setSettings(true)}><Settings/></button>
-      <p className="sync-status" role="status" title={sync.background_message || sync.message}>{sync.message}</p><div className="more" ref={menuRef}><button className="icon-button" aria-label="更多操作" aria-expanded={menu} onClick={() => setMenu(!menu)}><MoreHorizontal/></button>{menu && <div className="menu">{(['markdown','json'] as const).map(format => <button key={format} disabled={busy || !lib.page.total} onClick={() => void action(async () => { if (await backend.export(queryFor(lib),format)) setNotice('已导出'); })}>导出为 {format === 'markdown' ? 'Markdown' : 'JSON'}</button>)}</div>}</div>
+      <AccountMenu overview={account.overview} error={account.error} busy={account.switching} onSwitch={id=>void account.select(id)} onRefresh={()=>void account.refresh()}/>
+      <p className="sync-status" role="status" title={sync.background_message || sync.message}>{statusMessage}</p><div className="more" ref={menuRef}><button className="icon-button" aria-label="更多操作" aria-expanded={menu} onClick={() => setMenu(!menu)}><MoreHorizontal/></button>{menu && <div className="menu">{(['markdown','json'] as const).map(format => <button key={format} disabled={busy || !lib.page.total} onClick={() => void action(async () => { if (await backend.export(queryFor(lib),format)) setNotice('已导出'); })}>导出为 {format === 'markdown' ? 'Markdown' : 'JSON'}</button>)}</div>}</div>
     </header>
-    {aiOpened && <div className="ai-container" hidden={!ai}><Suspense fallback={<p role="status">正在打开 AI…</p>}><AiPage active={ai && !settings} onSettings={()=>setSettings(true)}/></Suspense></div>}
-    {ai ? null : !lib.stats.total && !lib.search && !lib.kind ? <section className="connection-screen"><h2>{sync.state === 'waiting' ? '登录微信，就从这里开始。' : sync.state === 'reading' ? '正在整理微信内容' : sync.state === 'checking' ? '正在连接微信' : '还没有导入内容'}</h2><p>{sync.state === 'waiting' ? '在电脑微信中完成登录，内容会自动出现在这里。' : sync.message}</p>{desktop && sync.state === 'waiting' && <button className="login-button" disabled={busy} onClick={() => void action(() => backend.openWechat())}>打开微信</button>}<span className="connection-footnote">内容只保存在这台电脑</span></section> : <>
+    {aiOpened && <div className="ai-container" hidden={!ai}><Suspense fallback={<p role="status">正在打开 AI…</p>}>{account.ready?<AiPage key={lib.accountId} active={ai && !settings && !account.switching} onSettings={()=>setSettings(true)} beforeAccountSwitch={account.beforeSwitch}/>:<p role="status">正在确认账号资料库…</p>}</Suspense></div>}
+    {ai ? null : !lib.stats.total && !lib.search && !lib.kind ? <section className="connection-screen"><h2>{chooseAccount ? '选择要查看的账号资料库' : sync.state === 'waiting' ? '登录微信，就从这里开始。' : sync.state === 'reading' ? '正在整理微信内容' : sync.state === 'checking' ? '正在连接微信' : '还没有导入内容'}</h2><p>{chooseAccount ? '点击右上角头像，选择一个本机已导入的账号。' : sync.state === 'waiting' ? '在电脑微信中完成登录，内容会自动出现在这里。' : sync.message}</p>{desktop && sync.state === 'waiting' && <button className="login-button" disabled={busy} onClick={() => void action(() => backend.openWechat())}>打开微信</button>}<span className="connection-footnote">内容只保存在这台电脑</span></section> : <>
       {lib.view !== 'chats' && <div className="toolbar"><div className="search-field"><Search size={18}/><input ref={search} aria-label="搜索内容" placeholder="搜索标题、内容或来源" value={lib.search} onChange={e => { clearReader(); lib.setSearch(e.target.value); }}/>{lib.search && <button className="icon-button" aria-label="清空搜索" onClick={() => { clearReader(); lib.setSearch(''); }}><X/></button>}</div>
         {<><select aria-label="内容类型" value={lib.kind} onChange={e => { clearReader(); lib.setKind(e.target.value); }}><option value="">全部类型</option>{Object.entries(kindNames).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select><select aria-label="内容来源" value={lib.origin} onChange={e => { clearReader(); lib.setOrigin(e.target.value); }}><option value="">全部来源</option><option value="chat">聊天</option><option value="favorite">微信收藏</option><option value="moments">朋友圈</option></select></>}
         <select aria-label="会话分类" value={lib.category} onChange={e => { clearReader(); lib.setCategory(e.target.value); }}><option value="">全部会话</option>{Object.entries(categoryNames).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
@@ -180,7 +191,7 @@ export default function App() {
           {lib.view === 'chats' ? lib.conversations.map(c => <button key={`${c.account_id}:${c.conversation_id}`} className={`record-row conversation-row ${lib.conversation?.conversation_id===c.conversation_id && lib.conversation.account_id===c.account_id ? 'selected' : ''}`} aria-pressed={lib.conversation?.conversation_id===c.conversation_id && lib.conversation.account_id===c.account_id} onClick={()=>{clearReader();lib.setConversation(c);setMobileReader(true);}}>
             <Avatar path={c.avatar_path} name={c.name} category={c.category}/><span className="conversation-copy"><span className="conversation-title"><strong>{c.name}</strong><time>{conversationTime(c.last_at)}</time></span><span className="conversation-preview"><MessageText text={c.preview || '暂无可显示的消息'}/></span></span>
           </button>) : lib.page.records.map(row => <button key={feedKey(row,lib.view)} data-feed-key={feedKey(row,lib.view)} className={`record-row ${row.id === lib.selected ? 'selected' : ''}`} aria-pressed={row.id === lib.selected} onClick={() => { if(isPicture(row)){setImage(row);return;} clearReader(); lib.select(row.id); setMobileReader(true); }}>{row.record.kind === 'image' && <ImageThumb row={row}/>}<div className="row-identity"><Avatar path={row.record.details?.avatar_path} name={row.record.conversation_name} category={row.record.details?.category}/><span>{row.record.conversation_name}</span></div><div className="row-meta"><span>{messageKind(row)}</span><time>{time(row)}</time></div><h3>{row.record.title || kindNames[row.record.kind]}</h3><p><MessageText text={row.record.text}/></p><span className="row-kind">{kindNames[row.record.kind]} · {origin(row)}{row.saved ? ' · 已标记' : ''}{(row.record.details?.occurrences ?? 0) > 1 ? ` · ${row.record.details?.occurrences} 次分享` : ''}</span></button>)}
-          {!(lib.view === 'chats' ? lib.conversations.length : lib.page.records.length) && <div className="empty"><p>{lib.loading ? '正在读取' : lib.view === 'saved' && !lib.search ? '微信收藏与本地标记会出现在这里' : '没有找到相关内容'}</p>{(lib.search || lib.kind || lib.origin || lib.category) && <button className="text-button" onClick={() => { lib.setSearch(''); lib.setKind(''); lib.setOrigin(''); lib.setCategory(''); }}>清除筛选</button>}</div>}
+          {!(lib.view === 'chats' ? lib.conversations.length : lib.page.records.length) && <div className="empty"><p>{lib.loading ? '正在读取' : lib.view === 'chats' && lib.category ? `${lib.category==='private'?'个人':categoryNames[lib.category] ?? '当前'}分类中没有找到相关内容` : lib.view === 'saved' && !lib.search ? '微信收藏与本地标记会出现在这里' : '没有找到相关内容'}</p>{!lib.loading && lib.view==='chats' && lib.category && (lib.conversationCounts['']??0)>0 && <button className="text-button" onClick={()=>{clearReader();lib.setCategory('');}}>查看全部会话中的 {lib.conversationCounts['']} 个结果</button>}{(lib.search || lib.kind || lib.origin || lib.category) && <button className="text-button" onClick={() => { lib.setSearch(''); lib.setKind(''); lib.setOrigin(''); lib.setCategory(''); }}>清除筛选</button>}</div>}
           {lib.view !== 'chats' && feedFooter}
         </section>
         <section className={`reader ${lib.view==='chats' && !detail && !context ? 'chat-reader' : ''}`} aria-label="内容详情">

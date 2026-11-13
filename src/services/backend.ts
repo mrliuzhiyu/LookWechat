@@ -2,14 +2,16 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import {emptyAiDraft, type AiDraft, type ModelSettings, type SettingsInput, type AiSession, type AiTurn, type AiRequest, type AiResult, type AiEvent} from '../domain/ai';
 import demo from '../../fixtures/demo.json';
 import { exportContents } from '../domain/export';
-import type { Asset, Conversation, ContentRecord, DateBucket, ImportResult, Page, Probe, Query, RecordBatch, Stats, SyncStatus } from '../domain/types';
+import type { AccountOverview, Asset, Conversation, ContentRecord, DateBucket, ImportResult, Page, Probe, Query, RecordBatch, Stats, SyncStatus } from '../domain/types';
 import { recordDay } from '../domain/dates';
 
 export const desktop = isTauri();
 export interface Backend {
+  accounts():Promise<AccountOverview>;
+  selectAccount(accountId:string):Promise<void>;
   aiSettings():Promise<ModelSettings>;
   aiSaveSettings(input:SettingsInput):Promise<ModelSettings>;
-  aiTestConnection():Promise<string>;
+  aiTestConnection(runId:string,onStarted:()=>void):Promise<string>;
   aiSessions(trash?:boolean):Promise<AiSession[]>;
   aiWorkspace():Promise<string>;
   aiDraft(accountKey:string,sessionId:string):Promise<AiDraft>;
@@ -72,6 +74,8 @@ function previewRows(query:Query):ContentRecord[] {
   return rows.filter(row=>matches(row,query));
 }
 const preview: Backend = {
+  async accounts(){return {accounts:[],selected:null,live_account:null,detection_error:null};},
+  async selectAccount(){throw new Error('请在桌面应用中切换微信账号资料库');},
   async aiSettings(){return {base_url:'https://api.openai.com/v1',model:'',protocol:'chat_completions',max_steps:12,max_output_tokens:4096,has_api_key:false};},
   async aiSaveSettings(){throw new Error('请在 LookWechat 桌面应用中配置模型；网页预览不保存密钥');},
   async aiTestConnection(){throw new Error('请在桌面应用中测试模型连接');},
@@ -159,9 +163,11 @@ const preview: Backend = {
   },
 };
 export const backend: Backend = desktop ? {
+  accounts:()=>invoke('library_accounts'),
+  selectAccount:accountId=>invoke('select_library_account',{accountId}),
   aiSettings:()=>invoke('ai_settings'),
   aiSaveSettings:input=>invoke('ai_save_settings',{input}),
-  aiTestConnection:()=>invoke('ai_test_connection'),
+  aiTestConnection:(runId,onStarted)=>{const events=new Channel<null>();events.onmessage=onStarted;return invoke('ai_test_connection',{runId,events});},
   aiSessions:trash=>invoke('ai_sessions',{trash:!!trash}),
   aiWorkspace:()=>invoke('ai_workspace'),
   aiDraft:(accountKey,sessionId)=>invoke('ai_draft',{accountKey,sessionId}),

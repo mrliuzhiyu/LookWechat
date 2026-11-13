@@ -1,5 +1,7 @@
 export type Kind = 'text' | 'link' | 'image' | 'file' | 'video' | 'audio' | 'other';
 export type Source = 'wechat' | 'demo';
+export interface LibraryAccount { account_id:string;name:string;avatar_path?:string|null;records:number }
+export interface AccountOverview { accounts:LibraryAccount[];selected:string|null;live_account:string|null;detection_error:string|null }
 export interface RichItem { kind:string;sender?:string;time?:string;title?:string;text?:string;url?:string;duration?:number;items?:RichItem[];attachments?:{locator:string;name:string;size:number;variant:string}[] }
 export interface RichContent {type:string;title?:string;text?:string;sender?:string;items?:RichItem[];truncated?:boolean;latitude?:string;longitude?:string;username?:string;alias?:string;region?:string;status?:string;url?:string}
 export interface RecordInput {

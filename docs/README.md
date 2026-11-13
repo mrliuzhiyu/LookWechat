@@ -6,8 +6,11 @@ verified: 2026-09-13
 
 # 文档索引
 
+账号交互最新变更：[账号头像与资料库切换](ACCOUNT_SWITCHING_20260916.md)。
+
 | 文档 | 状态 | 用途 |
 |---|---|---|
+| [UX_RECOVERY_20260916.md](UX_RECOVERY_20260916.md) | active | 草稿与账号恢复、连接测试取消及现有界面修整 |
 | [STABILITY_20260916.md](STABILITY_20260916.md) | active | 完整回归结果、当前可用范围及真实桌面验收缺口 |
 | [AI_ATTACHMENT_SEARCH_20260916.md](AI_ATTACHMENT_SEARCH_20260916.md) | active | 跨附件正文搜索、页码与原件续读、对话内结果及读取边界 |
 | [AI_DAILY_REVIEW_20260916.md](AI_DAILY_REVIEW_20260916.md) | active | 每日回顾、身份判断、快照覆盖及人工评测 |
